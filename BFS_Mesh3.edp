@@ -1,0 +1,294 @@
+// Backward Facing Step. Nothing on top. Inlet and outlet.
+
+int nn=2; //mesh multiplier
+
+// Current: Mesh3
+
+// Mesh
+
+border a0(t=1,0)      { x=-2;        y=t;    label=1; }
+border a1(t=-2,0)     { x=t;         y=0;    label=2; }
+border a2(t=0,-0.5)   { x=0;         y=t;    label=2; }
+border a3(t=0,1)      { x=18*t^1.2;  y=-0.5; label=2; } //more nodes required near the step where disturbance is expected
+border a4(t=-0.5,1)   { x=18;        y=t;    label=3; }
+border a5(t=1,0)      { x=-2+20*t;   y=1;    label=4; } //to define the direction of the boundary. fluid is on the left. 
+
+
+mesh th = buildmesh(
+      a0(3*nn)
+    + a1(20*nn)
+    + a2(10*nn)
+    + a3(150*nn)
+    + a4(5*nn)
+    + a5(20*nn)
+    
+);
+
+plot(th,wait = 1); //plots the above created mesh and wait=1(boolean) pauses the execution of the code till I hit enter or click on the plot window.
+
+
+////////////////////////////////////////////////////
+//////////// FINITE ELEMENT SPACES ////////////////
+
+
+fespace Uh(th, P2); // velocities
+fespace Ph(th, P1); // pressure
+fespace UhxUhxPh(th,[P2,P2,P1]); // 2 velocity components and 1 pressure field
+
+
+/////////////////////////////////////////////////
+////////// NUMERICAL PARAMETERS ////////////////
+
+real u0 = 1.0; // centerline velocity at the inlet
+real d = 1.0; // reference length scale
+
+real Re = 400; // Reynolds number
+real dt = 0.001; // time-step
+real nu = u0*d/Re; // kinematic viscosity
+
+int rep=0; // To re-start the simulation using a known flow field if rep not equal to 0
+int stepvisu=1000; // To visualise the flow fields
+int stepsave=1000; // To save the flow fields
+int vis=0; // 0: don't wait; 1: wait
+int iter=0; // if rep not equal to 0, the value of the iteration corresponding to the starting flow field
+
+////////////////////////////////////////////////
+/////// INLET CONDITIONS (if needed) //////////
+
+
+// Thickness of the boundary layer at the inlet
+real delta=1.0;
+
+func real uinit(real x, real y)
+{
+    if(y<0)
+        return 0;
+    else
+        //return 4*u0*(y/delta)*(1-(y/delta));
+	return u0 * ( 2*(y/delta) - (y/delta)^2 );
+	
+};
+
+
+///////////////////////////////////
+/////// VELOCITY FIELDS //////////
+
+UhxUhxPh [ux,uy,p]; //Flow field for the present time step
+
+UhxUhxPh [vx,vy,q]; // Test functions
+
+UhxUhxPh [upx,upy,pp]; // Flow field for the previous time step
+
+UhxUhxPh [rhs1,rhs2,rhs3]; // Right hand side of the NS formed by the terms from the previous time step
+
+//////////////////////////////////////////////////
+//////// VARIATIONAL FORMULATION ////////////////
+
+varf  NS ([ux,uy,p],[vx,vy,q])=
+int2d(th)(
+          (ux*vx+uy*vy)/dt
+          + nu*(  dx(ux)*dx(vx)+dy(ux)*dy(vx)
+          + dx(uy)*dx(vy)+dy(uy)*dy(vy)  )
+          - p*( dx(vx) + dy(vy) )
+          + q*( dx(ux) + dy(uy) )  )
+
++int1d(th,3)(nu*( (N.y*dy(ux)+N.x*dx(ux))*vx)
+             - (  (N.y*vy + N.x*vx )*p) )
+
+
++ on(1,uy=0.0,ux=uinit(x,y))
++ on(2,uy=0.0,ux=0)
++ on(3,uy=0.0) + on(4,uy=0.0);
+// Boundary cond.
+
+
+varf NSRITE ([ux,uy,p],[vx,vy,q])=
+int2d(th)( (upx*vx+upy*vy)/dt
+          - ( upy*dy(upy)*vy + upx*dx(upy)*vy
+          + upy*dy(upx)*vx + upx*dx(upx)*vx )
+          )
+
++int1d(th,3)(nu*( (N.y*dy(ux)+N.x*dx(ux))*vx)
+             - (  (N.y*vy + N.x*vx )*p) )
+
+
++ on(1,uy=0.0,ux=uinit(x,y))
++ on(2,uy=0.0,ux=0.0)
++ on(3,uy=0.0) + on(4,uy=0.0);
+
+// Boundary cond.
+
+
+/////////////////////////////////////////////////
+///////// INITIAL FLOW FIELDS //////////////////
+
+real tps;
+
+// Start from a scratch solution
+tps = 0.0;
+
+if(rep == 0)
+{
+    [ux,uy,p] = [0.0,0.0,0.0];
+    plot(ux,value=1,wait=vis,cmm="Ux");
+    plot(uy,value=1,wait=vis,cmm="Uy");
+    plot(p,value=1,wait=vis,cmm="Pressure");
+}
+
+else
+{
+    // Start from a previous solution
+
+    tps=rep*dt;
+
+    {
+        ifstream file("sol-400-1000_BFS_dt_0p01_Re_400_Mesh3.txt"); 
+        file >> ux[];
+    };
+    
+    plot(ux,value=1,wait=vis,cmm="Ux");
+    plot(uy,value=1,wait=vis,cmm="Uy");
+    plot(p,value=1,wait=vis,cmm="Pressure");
+};
+
+
+///////////////////////////////////////////
+//////// MATRIX FORMULATION //////////////
+
+matrix NSMAT = NS(UhxUhxPh,UhxUhxPh,solver=UMFPACK);
+
+////////////////////////////////////////////////////////
+//////// TIME MARCHING //////////////////
+
+
+
+for (int i=1; i<=100000; i++)
+{
+    
+    
+    [upx,upy,pp] = [ux,uy,p];
+    
+    rhs1[] = NSRITE(0,UhxUhxPh);
+    ux[] = NSMAT^-1*rhs1[];
+    
+    
+    tps=tps+dt;
+    iter = iter + 1;
+    
+    cout << " i = " << i  << "\n";
+    cout << " tps = " << tps  << "\n";
+    
+    
+    // Vizualise the flow fields
+    if (!(i%stepvisu))
+    {
+        plot(p,value=1,wait=vis,cmm="Pressure");
+        plot(ux,value=1,wait=vis,cmm="Ux");
+        plot(uy,value=1,wait=vis,cmm="Uy");
+    };
+    
+    // Save the flow fields
+    if(!(i%stepsave))
+    {
+        ofstream file("sol-"+Re+"-"+iter+"_BFS_dt_0p01_Re_400_Mesh3.txt");
+        file << ux[] << endl;
+    }
+    ///// For time traces at certain points within the domain /////
+    
+    ofstream uxvel1("ux1_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream uyvel1("uy1_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream p1out("p1_bfs_dt_0p01_Re_400_Mesh3.dat",append); // Declared p1 stream
+
+    ofstream uxvel2("ux2_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream uyvel2("uy2_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream p2out("p2_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+ 
+    ofstream uxvel3("ux3_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream uyvel3("uy3_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream p3out("p3_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+
+    ofstream uxvel4("ux4_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream uyvel4("uy4_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream p4out("p4_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+
+    
+    uxvel1<< tps << " " << ux(4,0.5) <<endl ;
+    uyvel1<< tps << " " << uy(4,0.5) <<endl ;
+    p1out<< tps << " " << p(4,0.5) << endl ;
+
+    uxvel2<< tps << " " << ux(17,0.25) <<endl ;
+    uyvel2<< tps << " " << uy(17,0.25) <<endl ;
+    p2out<< tps << " " << p(17,0.25) << endl;
+
+
+    uxvel3<< tps << " " << ux(0.25,-0.25) <<endl ;
+    uyvel3<< tps << " " << uy(0.25,-0.25) <<endl ;
+    p3out<< tps << " " << p(0.25,-0.25) << endl;
+
+
+    uxvel4<< tps << " " << ux(10,-0.25) <<endl ;
+    uyvel4<< tps << " " << uy(10,-0.25) <<endl ;
+    p4out<< tps << " " << p(10,-0.25) << endl;
+ 
+
+    
+    
+    };
+    // End of the time loop
+
+    
+    plot(p,value=1,wait=1,cmm="Pressure");
+    plot(ux,value=1,wait=1,cmm="Ux");
+    plot(uy,value=1,wait=1,cmm="Uy");
+
+/////////////////////////////////////
+/////// POST-PROCESSING ////////////
+
+    fespace PPH(th,P1);
+    PPH UX, UY, VORT;
+    UX = ux;
+    UY = uy;
+    
+    Uh vort;
+    vort = dx(uy) - dy(ux);
+    VORT = vort;
+    
+    
+    ///// MATLAB ///////
+   
+    
+     include "ffmatlib.idp"
+    
+    savemesh(th,"th_Mesh3.msh");
+    ffSaveVh(th,PPH,"fespace_PPH_P1.txt");
+    ffSaveData(UX,"UX_BFS_"+iter+"_dt_0p01_Re_400_Mesh3.txt");
+    ffSaveData(UY,"UY_BFS_"+iter+"_dt_0p01_Re_400_Mesh3.txt");
+    ffSaveData(VORT,"VORT_BFS"+iter+"_dt_0p01_Re_400_Mesh3.txt");
+    
+   
+    //////////////////////////
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
