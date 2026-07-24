@@ -142,7 +142,7 @@ else
     tps=rep*dt;
 
     {
-        ifstream file("sol-400-1000_BFS_dt_0p01_Re_400_Mesh3.txt"); 
+        ifstream file("sol-400-1000_BFS_dt_0p001_Re_400_Mesh3.txt"); 
         file >> ux[];
     };
     
@@ -190,26 +190,26 @@ for (int i=1; i<=100000; i++)
     // Save the flow fields
     if(!(i%stepsave))
     {
-        ofstream file("sol-"+Re+"-"+iter+"_BFS_dt_0p01_Re_400_Mesh3.txt");
+        ofstream file("sol-"+Re+"-"+iter+"_BFS_dt_0p001_Re_400_Mesh3.txt");
         file << ux[] << endl;
     }
     ///// For time traces at certain points within the domain /////
     
-    ofstream uxvel1("ux1_bfs_dt_0p01_Re_400_Mesh3.dat",append);
-    ofstream uyvel1("uy1_bfs_dt_0p01_Re_400_Mesh3.dat",append);
-    ofstream p1out("p1_bfs_dt_0p01_Re_400_Mesh3.dat",append); // Declared p1 stream
+    ofstream uxvel1("ux1_bfs_dt_0p001_Re_400_Mesh3.dat",append);
+    ofstream uyvel1("uy1_bfs_dt_0p001_Re_400_Mesh3.dat",append);
+    ofstream p1out("p1_bfs_dt_0p001_Re_400_Mesh3.dat",append); // Declared p1 stream
 
-    ofstream uxvel2("ux2_bfs_dt_0p01_Re_400_Mesh3.dat",append);
-    ofstream uyvel2("uy2_bfs_dt_0p01_Re_400_Mesh3.dat",append);
-    ofstream p2out("p2_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream uxvel2("ux2_bfs_dt_0p001_Re_400_Mesh3.dat",append);
+    ofstream uyvel2("uy2_bfs_dt_0p001_Re_400_Mesh3.dat",append);
+    ofstream p2out("p2_bfs_dt_0p001_Re_400_Mesh3.dat",append);
  
-    ofstream uxvel3("ux3_bfs_dt_0p01_Re_400_Mesh3.dat",append);
-    ofstream uyvel3("uy3_bfs_dt_0p01_Re_400_Mesh3.dat",append);
-    ofstream p3out("p3_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream uxvel3("ux3_bfs_dt_0p001_Re_400_Mesh3.dat",append);
+    ofstream uyvel3("uy3_bfs_dt_0p001_Re_400_Mesh3.dat",append);
+    ofstream p3out("p3_bfs_dt_0p001_Re_400_Mesh3.dat",append);
 
-    ofstream uxvel4("ux4_bfs_dt_0p01_Re_400_Mesh3.dat",append);
-    ofstream uyvel4("uy4_bfs_dt_0p01_Re_400_Mesh3.dat",append);
-    ofstream p4out("p4_bfs_dt_0p01_Re_400_Mesh3.dat",append);
+    ofstream uxvel4("ux4_bfs_dt_0p001_Re_400_Mesh3.dat",append);
+    ofstream uyvel4("uy4_bfs_dt_0p001_Re_400_Mesh3.dat",append);
+    ofstream p4out("p4_bfs_dt_0p001_Re_400_Mesh3.dat",append);
 
     
     uxvel1<< tps << " " << ux(4,0.5) <<endl ;
@@ -261,9 +261,9 @@ for (int i=1; i<=100000; i++)
     
     savemesh(th,"th_Mesh3.msh");
     ffSaveVh(th,PPH,"fespace_PPH_P1.txt");
-    ffSaveData(UX,"UX_BFS_"+iter+"_dt_0p01_Re_400_Mesh3.txt");
-    ffSaveData(UY,"UY_BFS_"+iter+"_dt_0p01_Re_400_Mesh3.txt");
-    ffSaveData(VORT,"VORT_BFS"+iter+"_dt_0p01_Re_400_Mesh3.txt");
+    ffSaveData(UX,"UX_BFS_"+iter+"_dt_0p001_Re_400_Mesh3.txt");
+    ffSaveData(UY,"UY_BFS_"+iter+"_dt_0p001_Re_400_Mesh3.txt");
+    ffSaveData(VORT,"VORT_BFS"+iter+"_dt_0p001_Re_400_Mesh3.txt");
     
    
     //////////////////////////

@@ -1,0 +1,322 @@
+// Rectangular open-channel flow on an inclined plane - UNIFORM INLET.
+// CHANGED FROM STEP GEOMETRY: the backward-facing step has been removed.
+// The domain is now a plain rectangle of depth "delta" (no-slip bottom,
+// stress-free free-surface top) so that a spatially UNIFORM inlet profile
+// can develop, downstream, into the classical fully-developed inclined
+// film-flow (half-Poiseuille) profile:
+//     u(y) = (gx/nu) * ( delta*y - y^2/2 )
+// which is exactly what the old "uinit" parabola computed (see uanalytical
+// below). The domain is extended far downstream (to x = Lout = 30) so the
+// development length can actually be seen and compared against this
+// analytical solution.
+//
+// FIX (kept from previous version): convection term in NSRITE uses the
+// method-of-characteristics (convect operator) instead of explicit
+// finite-difference-style derivatives. This removes the CFL restriction on
+// convection that was causing exponential blow-up. Gravity is applied at
+// full strength from t=0 -- no ramping required.
+
+int nn=2; //mesh multiplier
+
+real Lin  = 0;  // upstream inlet-stub extent (x-coordinate of inlet)
+real Lout = 100;  // NEW: far downstream extent -- extended from 18 to 30 so
+                  // the fully-developed region downstream is visible
+
+// Mesh: plain rectangle, delta = 1 deep, from x=Lin to x=Lout
+border b1(t=1,0)        { x=Lin;  y=t; label=1; }          // inlet (uniform ux)
+border b2(t=Lin,Lout)    { x=t;    y=0; label=2; }          // bottom wall, no-slip
+border b3(t=0,1)        { x=Lout; y=t; label=3; }          // outlet (open/stress-free)
+border b4(t=Lout,Lin)    { x=t;    y=1; label=4; }          // free surface, stress-free
+
+// Segment counts scaled to keep roughly the same streamwise element density
+// as the original step mesh (150*nn segments over a length of 18) applied
+// over the new, longer length (Lout - Lin = 32).
+int nx = int(150.0/18.0*(Lout-Lin) + 0.5) * nn;
+
+mesh th = buildmesh(
+      b1(3*nn)
+    + b2(nx)
+    + b3(5*nn)
+    + b4(nx)
+);
+
+plot(th,wait = 1);
+
+////////////////////////////////////////////////////
+//////////// FINITE ELEMENT SPACES ////////////////
+
+fespace Uh(th, P2); 
+fespace Ph(th, P1); 
+fespace UhxUhxPh(th,[P2,P2,P1]); 
+
+/////////////////////////////////////////////////
+////////// NUMERICAL PARAMETERS ////////////////
+
+real u0 = 1.0; 
+real d = 1.0; 
+
+real Re = 100; // Reynolds number
+real dt = 0.01; // time-step
+real nu = u0*d/Re; 
+
+real theta = pi/4;
+
+real gx = sin(theta);
+real gy = -cos(theta);
+
+int rep = 0; 
+
+int stepvisu = 100; 
+int stepsave = 100; 
+int vis = 0; 
+int iter = 0; 
+
+////////////////////////////////////////////////
+/////// INLET CONDITIONS  //////////
+
+real delta = 1.0;
+
+// UNIFORM inlet profile (top-hat): this is the whole point of this version
+// of the script -- we want to see whether, and over what length, gravity +
+// viscosity relax this uniform profile into the fully-developed analytical
+// solution below.
+func real uinit(real x, real y)
+{
+    return u0;
+};
+
+// Fully-developed analytical solution for gravity-driven flow of a film of
+// depth "delta" down a plane inclined at angle theta: no-slip at y=0,
+// zero-shear (free surface) at y=delta. This is the target profile the
+// uniform inlet condition should relax towards far downstream.
+func real uanalytical(real y)
+{
+    return (gx * delta^2 / (2.0 * nu)) * ( 2*(y/delta) - (y/delta)^2 );
+};
+
+///////////////////////////////////
+/////// VELOCITY FIELDS //////////
+
+UhxUhxPh [ux,uy,p]; //Flow field for the present time step
+UhxUhxPh [vx,vy,q]; // Test functions
+UhxUhxPh [upx,upy,pp]; // Flow field for the previous time step
+UhxUhxPh [rhs1,rhs2,rhs3]; // Right hand side of the NS formed by the terms from the previous time step
+
+//////////////////////////////////////////////////
+//////// VARIATIONAL FORMULATION ////////////////
+
+// LHS (Implicit - NO GRAVITY HERE) -- unchanged
+varf  NS ([ux,uy,p],[vx,vy,q])=
+int2d(th)(
+          (ux*vx+uy*vy)/dt
+          + nu*(  dx(ux)*dx(vx)+dy(ux)*dy(vx)
+          + dx(uy)*dx(vy)+dy(uy)*dy(vy)  )
+          - p*( dx(vx) + dy(vy) )
+          + q*( dx(ux) + dy(uy) )  )
+
++int1d(th,3)(nu*( (N.y*dy(ux)+N.x*dx(ux))*vx)
+             - (  (N.y*vy + N.x*vx )*p) )
+
++ on(1,uy=0.0,ux=uinit(x,y))
++ on(2,uy=0.0,ux=0.0);
+// Boundary 4 left unconstrained for stress-free surface
+
+// RHS (Explicit - GRAVITY PLACED HERE)
+// CHANGED: (upx*vx+upy*vy)/dt - (explicit convective derivative terms)
+// replaced by the characteristics-based material derivative:
+//   ( convect([upx,upy],-dt,upx)*vx + convect([upx,upy],-dt,upy)*vy ) / dt
+// convect([upx,upy],-dt,upx) traces the point x backward along the
+// velocity field [upx,upy] over a time dt and interpolates upx there --
+// i.e. it IS the upwinded / advected value, computed exactly rather than
+// via a one-step explicit finite difference. This is unconditionally
+// stable with respect to dt (no Courant restriction), so it tolerates
+// the large (~35) real inflow velocity and the fine mesh near the step
+// without blowing up -- and gravity can be full-strength from t=0.
+varf NSRITE ([ux,uy,p],[vx,vy,q])=
+int2d(th)( ( convect([upx,upy],-dt,upx)*vx + convect([upx,upy],-dt,upy)*vy )/dt
+          + gx*vx + gy*vy  
+          )
+
++int1d(th,3)(nu*( (N.y*dy(ux)+N.x*dx(ux))*vx)
+             - (  (N.y*vy + N.x*vx )*p) )
+
++ on(1,uy=0.0,ux=uinit(x,y))
++ on(2,uy=0.0,ux=0.0);
+
+
+/////////////////////////////////////////////////
+///////// INITIAL FLOW FIELDS //////////////////
+
+real tps = 0.0;
+
+if(rep == 0)
+{
+    // TRUE SCRATCH START: Absolute zero velocity everywhere.
+    [ux,uy,p] = [0.0, 0.0, 0.0];
+    plot(ux,value=1,wait=vis,cmm="Ux");
+    plot(uy,value=1,wait=vis,cmm="Uy");
+    plot(p,value=1,wait=vis,cmm="Pressure");
+}
+else
+{
+    tps=rep*dt;
+    {
+        ifstream file("sol-"+Re+"-"+rep+"_incline_dt_0p001_Re_"+Re+"_nn"+nn+".txt"); 
+        file >> ux[];
+    };
+    plot(ux,value=1,wait=vis,cmm="Ux");
+    plot(uy,value=1,wait=vis,cmm="Uy");
+    plot(p,value=1,wait=vis,cmm="Pressure");
+};
+
+///////////////////////////////////////////
+//////// MATRIX FORMULATION //////////////
+
+matrix NSMAT = NS(UhxUhxPh,UhxUhxPh,solver=UMFPACK);
+
+////////////////////////////////////////////////////////
+//////// TIME MARCHING //////////////////
+//
+// Number of flow-throughs to run.
+// One flow-through time is defined, as in the original script, as
+// Tft = (domain length)/u0, with u0 the nominal reference velocity used to
+// define Re (NOT the much larger real peak gravity-driven velocity).
+// The original script used domain length 20 (x=-2..18) and ran for 100s,
+// i.e. Tft=20s and 100/20 = 5 flow-throughs.
+// CHANGED: only 2 flow-throughs now (instead of 5), over the new, longer
+// domain (Lout-Lin = 32), which is still enough runtime to see whether the
+// profile has relaxed to the analytical fully-developed solution -- while
+// cutting run time substantially.
+
+real nFT   = 2.0;                 // number of flow-throughs to simulate
+real Tft   = (Lout-Lin)/u0;       // one flow-through time
+real Ttot  = nFT*Tft;             // total physical simulation time
+int  nsteps = int(Ttot/dt) + 1;   // corresponding number of timesteps
+
+cout << "One flow-through time Tft = " << Tft << " s" << endl;
+cout << "Running " << nFT << " flow-throughs => Ttot = " << Ttot
+     << " s => nsteps = " << nsteps << endl;
+
+for (int i=1; i<=nsteps; i++)
+{
+    // Save current flow field to previous time step variables
+    [upx,upy,pp] = [ux,uy,p];
+    
+    // The explicit solver 
+    rhs1[] = NSRITE(0,UhxUhxPh);
+    ux[] = NSMAT^-1*rhs1[];
+    
+    // print max of Ux,Uy and Pressure
+    cout << "Max Ux = " << ux[].linfty
+         << "  Max Uy = " << uy[].linfty
+         << "  Max P = " << p[].linfty << endl;
+    
+    // Divergence Error
+    real divErr = sqrt(int2d(th)(
+          square(dx(ux)+dy(uy))
+            ));
+
+    cout << "Div = " << divErr << endl;
+    
+    tps=tps+dt;
+    iter = iter + 1;
+    
+    cout << " i = " << i  << " | tps = " << tps << "\n";
+    
+    if (!(i%stepvisu))
+    {
+        plot(p,value=1,wait=vis,cmm="Pressure");
+        plot(ux,value=1,wait=vis,cmm="Ux");
+        plot(uy,value=1,wait=vis,cmm="Uy");
+    };
+    
+    if(!(i%stepsave))
+    {
+        ofstream file("sol-"+Re+"-"+iter+"_incline_rect_dt_0p001_Re_"+Re+"_Mesh_"+nn+".txt");
+        file << ux[] << endl;
+    }
+
+    ///// Probe Points /////
+    // All probes now sit at mid-depth (y=0.5) at increasing x, inside the
+    // rectangular domain (0 <= y <= 1 everywhere, no step region), so we
+    // can watch the centerline velocity approach its fully-developed value
+    // uanalytical(0.5) as x increases.
+    ofstream uxvel1("ux1_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+    ofstream uyvel1("uy1_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+    ofstream p1out("p1_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append); 
+
+    ofstream uxvel2("ux2_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+    ofstream uyvel2("uy2_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+    ofstream p2out("p2_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+ 
+    ofstream uxvel3("ux3_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+    ofstream uyvel3("uy3_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+    ofstream p3out("p3_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+
+    ofstream uxvel4("ux4_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+    ofstream uyvel4("uy4_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+    ofstream p4out("p4_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat",append);
+    
+    uxvel1<< tps << " " << ux(1,0.5) <<endl ;
+    uyvel1<< tps << " " << uy(1,0.5) <<endl ;
+    p1out<< tps << " " << p(1,0.5) << endl ;
+
+    uxvel2<< tps << " " << ux(10,0.5) <<endl ;
+    uyvel2<< tps << " " << uy(10,0.5) <<endl ;
+    p2out<< tps << " " << p(10,0.5) << endl;
+
+    uxvel3<< tps << " " << ux(20,0.5) <<endl ;
+    uyvel3<< tps << " " << uy(20,0.5) <<endl ;
+    p3out<< tps << " " << p(20,0.5) << endl;
+
+    uxvel4<< tps << " " << ux(29,0.5) <<endl ;
+    uyvel4<< tps << " " << uy(29,0.5) <<endl ;
+    p4out<< tps << " " << p(29,0.5) << endl;
+};
+
+plot(p,value=1,wait=1,cmm="Pressure");
+plot(ux,value=1,wait=1,cmm="Ux");
+plot(uy,value=1,wait=1,cmm="Uy");
+
+/////////////////////////////////////
+/////// POST-PROCESSING ////////////
+
+fespace PPH(th,P1);
+PPH UX, UY, VORT;
+UX = ux;
+UY = uy;
+    
+Uh vort;
+vort = dx(uy) - dy(ux);
+VORT = vort;
+
+///// FULLY-DEVELOPED CHECK: numerical vs analytical profiles /////
+// At each station below, write out y, numerical ux(x,y), and the target
+// analytical fully-developed profile uanalytical(y). If the flow has become
+// fully developed by that x, the two columns should coincide. Comparing the
+// stations lets you read off the development length directly.
+{
+    real[int] xstation = [1, 5, 10, 15, 20, 25, 29];
+    int npts = 40; // points across the depth, y=0..1
+
+    for (int k=0; k<xstation.n; k++)
+    {
+        real x0 = xstation[k];
+        ofstream prof("profile_x"+x0+"_incline_rect_dt_0p001_Re_"+Re+"_nn"+nn+".dat");
+        prof << "# y  ux_numerical  ux_analytical" << endl;
+        for (int j=0; j<=npts; j++)
+        {
+            real yy = j*1.0/npts;
+            prof << yy << " " << ux(x0,yy) << " " << uanalytical(yy) << endl;
+        }
+    }
+}
+
+///// MATLAB ///////
+include "ffmatlib.idp"
+    
+savemesh(th,"th_incline_rect.msh");
+ffSaveVh(th,PPH,"fespace_PPH_P1.txt");
+ffSaveData(UX,"UX_incline_rect_"+iter+"_dt_0p001_Re_"+Re+"_nn"+nn+".txt");
+ffSaveData(UY,"UY_incline_rect_"+iter+"_dt_0p001_Re_"+Re+"_nn"+nn+".txt");
+ffSaveData(VORT,"VORT_incline_rect_"+iter+"_dt_0p001_Re_"+Re+"_nn"+nn+".txt");
